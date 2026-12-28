@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jengkal AR</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:16px system-ui,sans-serif;background:#141715;color:#eceee9;padding:20px}
+button{font:600 16px system-ui;border:0;border-radius:12px;padding:14px 16px;background:#2a302c;color:#fff}
+.pri{background:#0f7a5a}
+#start{display:grid;gap:14px;max-width:420px}
+#ov{display:none;position:fixed;inset:0;padding:0}
+#ov.on{display:block}
+svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#top{position:absolute;left:12px;right:12px;top:40px;background:#000b;border-radius:14px;padding:12px;text-align:center}
+#val{font-size:40px;font-weight:700}
+#bar{position:absolute;left:12px;right:12px;bottom:28px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#mark{grid-column:1/-1;padding:20px}
+</style></head><body>
+<div id="start">
+<h1>Jengkal AR</h1>
+<p>Ukur tinggi badan atau jarak memakai kamera. Butuh Chrome di Android dan <b>Google Play Services for AR</b>.</p>
+<button id="go" class="pri">Mulai kamera AR</button>
+<p id="msg" role="status"></p>
+</div>
+<div id="ov">
+<svg aria-hidden="true">
+<line id="ln" stroke="#34c394" stroke-width="4"/>
+<circle id="p0" r="9" fill="#fb8a4c"/><circle id="p1" r="9" fill="#34c394"/>
+<g id="cross" stroke="#fff" stroke-width="2" fill="none"><circle r="22"/><path d="M-34 0H34M0-34V34"/></g>
+</svg>
+<div id="top"><div id="val">–</div><div id="hint"></div></div>
+<div id="bar">
+<button id="mark" class="pri">Tandai titik</button>
+<button id="mode">Mode: Tinggi</button>
+<button id="redo">Ulang</button>
+<button id="exit" style="grid-column:1/-1">Selesai</button>
+</div></div>
+<script>
+const $=id=>document.getElementById(id);
+let mode='tinggi',pts=[],hit=null,cam=null,live=null,session=null;
+const num=v=>v.toLocaleString('id-ID',{maximumFractionDigits:1,minimumFractionDigits:1});
+// titik potong sinar kamera dengan bidang tegak yang melewati titik dasar b
+function above(b,c,d){
+ let nx=c.x-b.x,nz=c.z-b.z;const l=Math.hypot(nx,nz);if(l<.3)return null;nx/=l;nz/=l;
+ const den=d.x*nx+d.z*nz;if(den>-.2)return null;
+ const t=((b.x-c.x)*nx+(b.z-c.z)*nz)/den;if(t<=0)return null;
+ const y=c.y+t*d.y;return y>b.y?{x:b.x,y,z:b.z}:null;
+}
+function target(){
+ if(mode=='tinggi'&&pts.length==1)return above(pts[0],cam.pos,cam.dir);
+ if(!hit||(mode=='tinggi'&&!hit.flat))return null;return hit;
+}
+const value=(a,b)=>100*(mode=='tinggi'?b.y-a.y:Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z));
+function hint(){
+ const h=mode=='tinggi';
+ if(pts.length==2)return 'Selesai. Tekan Ulang untuk mengukur lagi.';
+ if(pts.length==1)return h?(live?'Arahkan tanda + ke puncak kepala, lalu tandai.':'Mundur sedikit dan arahkan ke kepala.'):'Arahkan ke ujung kedua.';
+ if(!live)return 'Gerakkan HP pelan-pelan ke arah lantai…';
+ return h?'Arahkan tanda + ke lantai di antara kedua tumit.':'Arahkan ke ujung pertama.';
+}
+function project(p,v){
+ const mul=(m,a)=>[0,1,2,3].map(i=>m[i]*a[0]+m[4+i]*a[1]+m[8+i]*a[2]+m[12+i]*a[3]);
+ const c=mul(v.projectionMatrix,mul(v.transform.inverse.matrix,[p.x,p.y,p.z,1]));
+ return c[3]>0?[(c[0]/c[3]+1)/2*innerWidth,(1-c[1]/c[3])/2*innerHeight]:null;
+}
+function put(el,q,a='cx',b='cy'){el.style.display=q?'':'none';if(q){el.setAttribute(a,q[0]);el.setAttribute(b,q[1])}}
+function draw(v){
+ live=pts.length<2?target():null;
+ const end=pts[1]||(pts.length?live:null),q0=pts[0]&&project(pts[0],v),q1=end&&project(end,v);
+ put($('p0'),q0);put($('p1'),q1);
+ const ln=$('ln');ln.style.display=q0&&q1?'':'none';if(q0&&q1){ln.setAttribute('x1',q0[0]);ln.setAttribute('y1',q0[1]);ln.setAttribute('x2',q1[0]);ln.setAttribute('y2',q1[1])}
+ $('cross').setAttribute('transform',`translate(${innerWidth/2},${innerHeight/2})`);$('cross').style.opacity=live?1:.35;
+ $('val').textContent=end?num(value(pts[0],end))+' cm':'–';$('hint').textContent=hint();
+}
+$('mark').onclick=()=>{if(live&&pts.length<2){pts.push({x:live.x,y:live.y,z:live.z});navigator.vibrate&&navigator.vibrate(30)}};
+$('redo').onclick=()=>pts=[];
+$('mode').onclick=()=>{mode=mode=='tinggi'?'jarak':'tinggi';$('mode').textContent='Mode: '+(mode=='tinggi'?'Tinggi':'Jarak');pts=[]};
+$('exit').onclick=()=>session&&session.end();
+$('ov').addEventListener('beforexrselect',e=>e.preventDefault());
+$('go').onclick=async()=>{
+ const msg=$('msg');
+ if(!navigator.xr||!await navigator.xr.isSessionSupported('immersive-ar').catch(()=>false)){msg.textContent='AR tidak tersedia. Buka di Chrome, dan pasang atau perbarui Google Play Services for AR.';return}
+ try{
+  $('ov').classList.add('on');
+  session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test','dom-overlay'],domOverlay:{root:$('ov')}});
+  session.addEventListener('end',()=>{$('ov').classList.remove('on');$('start').style.display='';session=null});
+  $('start').style.display='none';pts=[];hit=null;
+  const gl=document.createElement('canvas').getContext('webgl',{xrCompatible:true});
+  await gl.makeXRCompatible();
+  session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl)});
+  const space=await session.requestReferenceSpace('local');
+  const src=await session.requestHitTestSource({space:await session.requestReferenceSpace('viewer')});
+  const frame=(t,f)=>{
+   f.session.requestAnimationFrame(frame);
+   gl.bindFramebuffer(gl.FRAMEBUFFER,f.session.renderState.baseLayer.framebuffer);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+   const pose=f.getViewerPose(space);if(!pose)return;
+   const v=pose.views[0],m=v.transform.matrix;
+   cam={pos:v.transform.position,dir:{x:-m[8],y:-m[9],z:-m[10]}};
+   const r=f.getHitTestResults(src)[0],hp=r&&r.getPose(space);
+   hit=hp?{x:hp.transform.position.x,y:hp.transform.position.y,z:hp.transform.position.z,flat:hp.transform.matrix[5]>.9}:null;
+   draw(v);
+  };
+  session.requestAnimationFrame(frame);
+ }catch(e){session&&session.end();$('ov').classList.remove('on');$('start').style.display='';msg.textContent='Gagal memulai AR: '+e.message}
+};
+</script></body></html>
